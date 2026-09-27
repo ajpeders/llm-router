@@ -8,6 +8,7 @@ const { startDiscovery } = require("./src/discovery");
 const { deliverCallback, alertDead } = require("./src/notify");
 const { createServer } = require("./src/server");
 const { createIdleTracker } = require("./src/idle");
+const { createReaper } = require("./src/reap");
 
 const cfg = loadConfig();
 const pool = new Pool(Object.keys(cfg.backends), cfg.defaultSlots);
@@ -18,15 +19,17 @@ const recovered = queue.recoverRunning(Date.now());
 // off until BATCH_HOLDOFF_MS after the last interactive request.
 const idleTracker = createIdleTracker(cfg.idleWindowMs);
 
+const onFinished = async (job) => {
+  await deliverCallback(job);
+  if (job.status === "dead") await alertDead(job, cfg);
+};
 const drainer = new Drainer({
   queue, leaser, pool, cfg,
   runJob: makeRunJob(cfg),
   isInteractiveIdle: () => idleTracker.idleFor(Date.now(), cfg.batchHoldoffMs),
-  onFinished: async (job) => {
-    await deliverCallback(job);
-    if (job.status === "dead") await alertDead(job, cfg);
-  },
+  onFinished,
 });
+const reaper = createReaper({ queue, pool, graceMs: cfg.unservableGraceMs, onFinished });
 
 const discovery = startDiscovery({ cfg, pool, leaser });
 const server = createServer({ cfg, pool, leaser, queue, drainer, idleTracker });
@@ -41,6 +44,12 @@ server.listen(cfg.port, "0.0.0.0", async () => {
       console.log(`[llm-router] drain tick failed: ${err.message}`);
     }
   }, 1000);
+  setInterval(() => {
+    reaper.sweep().then(
+      (killed) => { for (const j of killed) console.log(`[llm-router] job ${j.id} dead: ${j.error}`); },
+      (err) => console.log(`[llm-router] reap failed: ${err.message}`)
+    );
+  }, 60000);
   setInterval(() => {
     try {
       queue.purge(Date.now(), cfg.doneRetentionMs);

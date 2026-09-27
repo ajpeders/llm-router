@@ -48,6 +48,8 @@ function loadConfig(env = process.env) {
     dbPath: env.DB_PATH || "/data/jobs.db",
     oldestOverrideMs: int(env, "OLDEST_OVERRIDE_MS", 30 * 60000),
     drainMaxMs: int(env, "DRAIN_MAX_MS", 10 * 60000),
+    // How long a model must be gone from every backend before its pending jobs go dead.
+    unservableGraceMs: int(env, "UNSERVABLE_GRACE_MS", 10 * 60000),
     retryDelaysMs: [30000, 120000, 600000],
     doneRetentionMs: int(env, "DONE_RETENTION_MS", 7 * 86400000),
     ntfyUrl: env.NTFY_URL || "",

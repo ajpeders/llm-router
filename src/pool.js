@@ -68,10 +68,29 @@ class Pool {
     if (n > 0) b.inflight.set(model, n); else b.inflight.delete(model);
   }
 
+  // Largest context any up backend has for the model (null if none known): routing
+  // sends a request that only fits the bigger one there, so that is what a client can use.
+  maxCtx(model) {
+    let max = null;
+    for (const b of this.backends.values()) {
+      const c = b.up ? b.ctx.get(model) : undefined;
+      if (c && (max === null || c > max)) max = c;
+    }
+    return max;
+  }
+
   allModels() {
     const all = new Set();
     for (const b of this.backends.values()) if (b.up) for (const m of b.models) all.add(m);
     return [...all].sort();
+  }
+
+  // True only when every backend's last poll succeeded and none lists the model: a
+  // backend that is down might still serve it once it's back.
+  goneEverywhere(model) {
+    if (!this.polledOnce) return false;
+    for (const b of this.backends.values()) if (!b.up || b.models.has(model)) return false;
+    return true;
   }
 
   // Whether the batch lane can currently get a slot for this model on some up backend,

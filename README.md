@@ -39,6 +39,7 @@ node router.js
 | `DB_PATH` | `/data/jobs.db` | SQLite path for the job queue |
 | `OLDEST_OVERRIDE_MS` | `1800000` | Age at which the drainer force-switches to the oldest starved model |
 | `DRAIN_MAX_MS` | `600000` | Max time the drainer sticks to one model before re-picking |
+| `UNSERVABLE_GRACE_MS` | `600000` | How long a model must be missing from every (up) backend before its pending jobs go `dead` |
 | `DONE_RETENTION_MS` | `604800000` | How long a `done`/`dead` job row is kept before purge |
 | `NTFY_URL` | *(unset)* | ntfy topic URL for dead-job alerts |
 | `NTFY_TOKEN` | *(unset)* | ntfy auth token |
@@ -103,7 +104,7 @@ calls still use the interactive lane for slots; they just don't pause batch.
 # health + backend/tier summary
 curl http://localhost:8080/health
 
-# merged model list (OpenAI-style)
+# merged model list (OpenAI-style); context_length = largest context any up backend has
 curl http://localhost:8080/v1/models
 
 # interactive chat (OpenAI-compatible)
@@ -136,7 +137,9 @@ logical job while one with that key is `pending`/`running`. `callback`, if
 given, is POSTed the finished job on completion.
 
 **Job lifecycle:** `pending` → `running` → `done` or, after retrying through
-`retryDelaysMs` (30s, 2m, 10m), `dead`.
+`retryDelaysMs` (30s, 2m, 10m), `dead`. A `pending` job whose model no backend
+lists any more also goes `dead`, once every backend is up and the model has been
+missing for `UNSERVABLE_GRACE_MS` — otherwise it would wait forever.
 
 ### `/status`
 

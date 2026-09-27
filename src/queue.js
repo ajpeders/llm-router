@@ -106,6 +106,15 @@ class Queue {
       .run(now, now, id);
   }
 
+  // Every pending job for the model goes dead; returns them for callbacks and alerts.
+  killPending(model, error, now) {
+    const ids = this.db.prepare("SELECT id FROM jobs WHERE status = 'pending' AND model = ?").all(model).map((r) => r.id);
+    this.db
+      .prepare("UPDATE jobs SET status = 'dead', error = ?, updated_at = ? WHERE status = 'pending' AND model = ?")
+      .run(String(error), now, model);
+    return ids.map((id) => this.get(id));
+  }
+
   recoverRunning(now) {
     return Number(this.db.prepare("UPDATE jobs SET status = 'pending', updated_at = ? WHERE status = 'running'").run(now).changes);
   }

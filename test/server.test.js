@@ -327,6 +327,8 @@ test("an interactive /v1 request preempts batch; a batch-tagged one does not; /s
     const asSource = (src) => fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", "x-llm-router-source": src }, body: JSON.stringify({ model: "m" }) });
     await asSource("kanban");
     assert.strictEqual(preempts, 0, "a listed background source (Hermes kanban worker) must not pause the queue");
+    await fetch(`${base}/v1/props`);
+    assert.strictEqual(preempts, 0, "a model-less probe (Hermes context detection) is not a person");
     await asSource("${HERMES_SESSION_SOURCE}"); // Hermes chat: env var unset, placeholder sent verbatim
     assert.strictEqual(preempts, 1, "an unlisted source is a person");
     await post(`${base}/v1/chat/completions`, { model: "m" });

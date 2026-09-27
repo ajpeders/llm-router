@@ -58,7 +58,11 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
         });
       }
       if (req.method === "GET" && path === "/v1/models") {
-        return send(res, 200, { object: "list", data: pool.allModels().map((id) => ({ id, object: "model", owned_by: "llm-router" })) });
+        // context_length is what clients (Hermes) read to size history compression.
+        return send(res, 200, { object: "list", data: pool.allModels().map((id) => {
+          const ctx = pool.maxCtx(id);
+          return { id, object: "model", owned_by: "llm-router", ...(ctx ? { context_length: ctx } : {}) };
+        }) });
       }
       if (req.method === "POST" && path === "/jobs") {
         const b = parseJson(await readBody(req));
@@ -80,6 +84,13 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
         return job ? send(res, 200, job) : send(res, 404, { error: "not_found" });
       }
       if (path.startsWith("/v1/")) {
+        const body = await readBody(req);
+        const parsedBody = parseJson(body);
+        const model = parsedBody?.model;
+        // Checked before counting the request as a person: a model-less request (a
+        // client's GET /v1/props context probe, sent without its source header) never
+        // reaches a backend, so it must not pause or preempt batch.
+        if (typeof model !== "string") return send(res, 400, { error: "missing_model" });
         const isBatch = req.headers["x-llm-router-batch"] === "1" ||
           (cfg.backgroundSources ?? []).includes(req.headers["x-llm-router-source"]);
         if (!isBatch) {
@@ -90,10 +101,6 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
           drainer.preempt?.();
         }
         try {
-          const body = await readBody(req);
-          const parsedBody = parseJson(body);
-          const model = parsedBody?.model;
-          if (typeof model !== "string") return send(res, 400, { error: "missing_model" });
           // Non-streaming requests get no headers from llama-server until generation
           // is fully done, so the interactive first-byte timeout (tuned for a
           // streaming response's first token) is the wrong cap here — use the same

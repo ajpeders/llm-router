@@ -67,3 +67,13 @@ test("swap on acquire prevents a second model from being sent mid-swap", async (
   assert.strictEqual(settled, false, "interactive A must still be waiting, not resolved/rejected");
   await aInteractive;
 });
+
+test("maxCtx is the largest context among up backends", () => {
+  const pool = new Pool(["luna", "mac"], 1);
+  pool.applyPoll("luna", { models: ["m"], loaded: [], slots: {}, ctx: { m: 98304 } });
+  pool.applyPoll("mac", { models: ["m", "s"], loaded: [], slots: {}, ctx: { m: 65536 } });
+  assert.strictEqual(pool.maxCtx("m"), 98304);
+  assert.strictEqual(pool.maxCtx("s"), null);
+  for (let i = 0; i < 3; i++) pool.applyFailure("luna", 3);
+  assert.strictEqual(pool.maxCtx("m"), 65536);
+});
