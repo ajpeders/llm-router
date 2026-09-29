@@ -3,6 +3,7 @@ const http = require("node:http");
 const { proxyStream } = require("./upstream");
 const { estimateTokens } = require("./pick");
 const { createIdleTracker } = require("./idle");
+const { createJev } = require("./jev");
 
 function send(res, status, obj) {
   res.writeHead(status, { "content-type": "application/json" });
@@ -22,13 +23,14 @@ function parseJson(buf) {
   try { return JSON.parse(buf.toString("utf8") || "null"); } catch { return null; }
 }
 
-function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleTracker }) {
+function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleTracker, jev }) {
   // Interactive-lane idle tracker: batch jobs run through the drainer, never through
   // this server, so they're excluded automatically. A request tagged
   // x-llm-router-batch: 1 is excluded explicitly (used by callers that hit /v1
   // directly for batch-shaped work outside the queue). router.js injects a shared
   // tracker so the drainer can see the same idle state.
   idleTracker ??= createIdleTracker(cfg.idleWindowMs ?? 120000);
+  jev ??= createJev({ url: cfg.jevUrl, apiKey: cfg.jevApiKey, timeoutMs: cfg.jevTimeoutMs });
 
   return http.createServer(async (req, res) => {
     try {
@@ -55,6 +57,7 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
           queue: { counts: queue.counts(), by_model: queue.pendingByModel(now()), oldest_pending_age_s: age === null ? null : Math.floor(age / 1000) },
           draining: drainer.current,
           batch_paused: drainer.paused ?? false,
+          jev: jev.stats,
         });
       }
       if (req.method === "GET" && path === "/v1/models") {
@@ -82,6 +85,10 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
       if (jobMatch) {
         const job = queue.get(jobMatch[1]);
         return job ? send(res, 200, job) : send(res, 404, { error: "not_found" });
+      }
+      if (req.method === "POST" && path === "/v1/evaluate") {
+        const r = await jev.evaluate(await readBody(req));
+        return send(res, r.status, r.json);
       }
       if (path.startsWith("/v1/")) {
         const body = await readBody(req);

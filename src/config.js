@@ -54,6 +54,10 @@ function loadConfig(env = process.env) {
     doneRetentionMs: int(env, "DONE_RETENTION_MS", 7 * 86400000),
     ntfyUrl: env.NTFY_URL || "",
     ntfyToken: env.NTFY_TOKEN || "",
+    // Jev (TypeSafe decision model) passthrough at /v1/evaluate; off without a key.
+    jevUrl: env.JEV_URL || "https://ai-gateway.vercel.sh/v1/evaluate",
+    jevApiKey: env.JEV_API_KEY || "",
+    jevTimeoutMs: int(env, "JEV_TIMEOUT_MS", 30000),
   });
 }
 

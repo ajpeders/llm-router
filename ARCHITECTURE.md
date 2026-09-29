@@ -38,8 +38,9 @@ Two CLIs ship alongside it:
 | `src/drain.js` | `Drainer`: picks one model at a time to work off the batch queue, claims jobs, runs them through the pool/leaser, handles retry/dead transitions. |
 | `src/upstream.js` | Raw HTTP(S) plumbing: streamed proxy for interactive, buffered JSON call for batch job runs. |
 | `src/idle.js` | Tracks in-flight interactive requests + last-activity timestamp for `/idle`. |
+| `src/jev.js` | Passthrough to TypeSafe's Jev decision model (`POST /v1/evaluate`), adding the router-held `JEV_API_KEY`; tracks call/error stats for `/status`. |
 | `src/notify.js` | Posts a dead-job alert to ntfy when configured. |
-| `src/server.js` | Route table: `/health`, `/idle`, `/v1/models`, `/v1/*` proxy, `/jobs`, `/jobs/:id`, `/status`. |
+| `src/server.js` | Route table: `/health`, `/idle`, `/v1/models`, `/v1/*` proxy, `/jobs`, `/jobs/:id`, `/status`, `/v1/evaluate` (Jev). |
 | `rllm` | CLI client for the router (prompt, chat, code assistant). |
 | `cli.js` | Alternate CLI client (`status`, `models`, `run`, `chat`). |
 | `Dockerfile` | `node:24-alpine`, copies `router.js` + `src/`, runs `node router.js`. |
@@ -151,6 +152,11 @@ Two CLIs ship alongside it:
 - **Retry only on backend/transport failure**, not on a 4xx from the model
   request itself — a bad request is the caller's fault and isn't retried
   across backends or requeued.
+- **Jev is a passthrough, not a backend.** It's a cloud classifier
+  (typed choice/score/boolean answers with probabilities, ~100ms), so
+  `/v1/evaluate` skips the pool, leaser and queue and just forwards with the
+  key. Matched before the `/v1/*` proxy, which would otherwise treat it as a
+  model request. Keeping the key here means LAN callers (watcher) never hold it.
 - **The queue is durable (SQLite, WAL mode), not in-memory.** A router
   restart recovers `running` jobs back to `pending` (`recoverRunning`) rather
   than losing in-flight work.
