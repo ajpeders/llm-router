@@ -16,6 +16,15 @@ function loadConfig(env = process.env) {
     if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new Error(`backend ${name}: bad url`);
   }
   if (Object.keys(backends).length === 0) throw new Error("BACKENDS_JSON has no backends");
+  let autoTiers = null;
+  if (env.AUTO_TIERS_JSON) {
+    try { autoTiers = JSON.parse(env.AUTO_TIERS_JSON); } catch { throw new Error("AUTO_TIERS_JSON is not valid JSON"); }
+    for (const [t, v] of Object.entries(autoTiers)) {
+      if (typeof v?.model !== "string" || typeof v?.when !== "string") throw new Error(`auto tier ${t}: needs {model, when}`);
+    }
+  }
+  const autoDefault = env.AUTO_DEFAULT || (autoTiers ? Object.keys(autoTiers).at(-1) : "");
+  if (autoTiers && !autoTiers[autoDefault]) throw new Error(`AUTO_DEFAULT ${autoDefault} is not a tier`);
 
   return Object.freeze({
     port: int(env, "PORT", 8080),
@@ -58,6 +67,14 @@ function loadConfig(env = process.env) {
     jevUrl: env.JEV_URL || "https://api.typesafe.ai/v1/systemone",
     jevApiKey: env.JEV_API_KEY || "",
     jevTimeoutMs: int(env, "JEV_TIMEOUT_MS", 30000),
+    jevModel: env.JEV_MODEL || "jev-latest",
+    // `"model": "auto"` on /v1: Jev picks one of these tiers ({name: {model, when}})
+    // from the last user message. Unset = auto disabled. Default tier = the last
+    // one listed (the strongest, by convention) unless AUTO_DEFAULT names another.
+    autoTiers,
+    autoDefault,
+    autoMinP: Number(env.AUTO_MIN_P ?? 0.7),
+    autoTimeoutMs: int(env, "AUTO_TIMEOUT_MS", 3000),
   });
 }
 

@@ -44,6 +44,9 @@ node router.js
 | `NTFY_URL` | *(unset)* | ntfy topic URL for dead-job alerts |
 | `NTFY_TOKEN` | *(unset)* | ntfy auth token |
 | `JEV_API_KEY` | *(unset)* | TypeSafe API key for the Jev passthrough; unset → `/v1/evaluate` returns 503 |
+| `AUTO_TIERS_JSON` | *(unset)* | `{"tier": {"model", "when"}}` — enables `"model": "auto"`; Jev picks a tier by its `when` text. Unset = disabled |
+| `AUTO_DEFAULT` | last tier listed | fallback tier when Jev is down, unsure, or unconfigured |
+| `AUTO_MIN_P` | `0.7` | Jev probability below this → fallback tier |
 | `JEV_URL` | `https://api.typesafe.ai/v1/systemone` | Jev evaluate endpoint |
 
 ### Docker
@@ -121,6 +124,11 @@ curl -X POST http://localhost:8080/jobs \
 
 # poll a job
 curl http://localhost:8080/jobs/<id>
+
+# let Jev pick the model tier (response header x-llm-router-auto: "small jev p=0.97")
+curl http://localhost:8080/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"auto","messages":[{"role":"user","content":"what is a mutex"}]}'
 
 # typed decision via Jev (cloud; the router adds the key, no pool/queue involved)
 curl http://localhost:8080/v1/evaluate \

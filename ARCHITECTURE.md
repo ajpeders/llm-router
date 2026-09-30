@@ -39,6 +39,7 @@ Two CLIs ship alongside it:
 | `src/upstream.js` | Raw HTTP(S) plumbing: streamed proxy for interactive, buffered JSON call for batch job runs. |
 | `src/idle.js` | Tracks in-flight interactive requests + last-activity timestamp for `/idle`. |
 | `src/jev.js` | Passthrough to TypeSafe's Jev decision model (`POST /v1/evaluate`), adding the router-held `JEV_API_KEY`; tracks call/error stats for `/status`. |
+| `src/auto.js` | Resolves `"model": "auto"`: asks Jev which `AUTO_TIERS_JSON` tier fits the last user message; falls back to the default tier on any doubt. |
 | `src/notify.js` | Posts a dead-job alert to ntfy when configured. |
 | `src/server.js` | Route table: `/health`, `/idle`, `/v1/models`, `/v1/*` proxy, `/jobs`, `/jobs/:id`, `/status`, `/v1/evaluate` (Jev). |
 | `rllm` | CLI client for the router (prompt, chat, code assistant). |
@@ -157,6 +158,13 @@ Two CLIs ship alongside it:
   `/v1/evaluate` skips the pool, leaser and queue and just forwards with the
   key. Matched before the `/v1/*` proxy, which would otherwise treat it as a
   model request. Keeping the key here means LAN callers (watcher) never hold it.
+- **`"model": "auto"` is Jev-chosen, never Jev-dependent.** Before leasing, the
+  router asks Jev to pick a tier (choice over each tier's `when` text) from the
+  last user message only, capped at 4k chars — that text is what leaves the
+  house, not the conversation. Tiers whose model context can't hold the request
+  aren't offered. Jev down/unconfigured, a 3s timeout, or p < `AUTO_MIN_P` all
+  land on the default tier, so auto always routes. Interactive `/v1` only; the
+  batch queue still needs a concrete model.
 - **The queue is durable (SQLite, WAL mode), not in-memory.** A router
   restart recovers `running` jobs back to `pending` (`recoverRunning`) rather
   than losing in-flight work.

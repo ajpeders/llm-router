@@ -4,6 +4,7 @@ const { proxyStream } = require("./upstream");
 const { estimateTokens } = require("./pick");
 const { createIdleTracker } = require("./idle");
 const { createJev } = require("./jev");
+const { resolveAuto } = require("./auto");
 
 function send(res, status, obj) {
   res.writeHead(status, { "content-type": "application/json" });
@@ -30,7 +31,7 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
   // directly for batch-shaped work outside the queue). router.js injects a shared
   // tracker so the drainer can see the same idle state.
   idleTracker ??= createIdleTracker(cfg.idleWindowMs ?? 120000);
-  jev ??= createJev({ url: cfg.jevUrl, apiKey: cfg.jevApiKey, timeoutMs: cfg.jevTimeoutMs });
+  jev ??= createJev({ url: cfg.jevUrl, apiKey: cfg.jevApiKey, model: cfg.jevModel, timeoutMs: cfg.jevTimeoutMs });
 
   return http.createServer(async (req, res) => {
     try {
@@ -62,10 +63,12 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
       }
       if (req.method === "GET" && path === "/v1/models") {
         // context_length is what clients (Hermes) read to size history compression.
-        return send(res, 200, { object: "list", data: pool.allModels().map((id) => {
+        const data = pool.allModels().map((id) => {
           const ctx = pool.maxCtx(id);
           return { id, object: "model", owned_by: "llm-router", ...(ctx ? { context_length: ctx } : {}) };
-        }) });
+        });
+        if (cfg.autoTiers) data.push({ id: "auto", object: "model", owned_by: "llm-router" });
+        return send(res, 200, { object: "list", data });
       }
       if (req.method === "POST" && path === "/jobs") {
         const b = parseJson(await readBody(req));
@@ -91,9 +94,18 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
         return send(res, r.status, r.json);
       }
       if (path.startsWith("/v1/")) {
-        const body = await readBody(req);
+        let body = await readBody(req);
         const parsedBody = parseJson(body);
-        const model = parsedBody?.model;
+        let model = parsedBody?.model;
+        let autoHeader = null;
+        if (model === "auto" && cfg.autoTiers) {
+          const a = await resolveAuto({ body: parsedBody, tiers: cfg.autoTiers, defaultTier: cfg.autoDefault,
+            minP: cfg.autoMinP, jev, maxCtx: (m) => pool.maxCtx(m), timeoutMs: cfg.autoTimeoutMs });
+          model = parsedBody.model = a.model;
+          body = Buffer.from(JSON.stringify(parsedBody));
+          autoHeader = `${a.tier} ${a.why}${a.p === undefined ? "" : ` p=${a.p.toFixed(2)}`}`;
+          console.log(`[llm-router] auto -> ${a.tier} (${autoHeader})`);
+        }
         // Checked before counting the request as a person: a model-less request (a
         // client's GET /v1/props context probe, sent without its source header) never
         // reaches a backend, so it must not pause or preempt batch.
@@ -139,6 +151,7 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
             return;
           }
           try {
+            if (autoHeader) res.setHeader("x-llm-router-auto", autoHeader);
             await proxyStream({ req, res, body, baseUrl: cfg.backends[backend], firstByteTimeoutMs, idleTimeoutMs: cfg.idleTimeoutMs });
           } finally {
             leaser.release(backend, model);

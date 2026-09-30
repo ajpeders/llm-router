@@ -4,10 +4,10 @@
 // cloud API, not a pool backend: no slots, no model loading, ~100ms per call —
 // so it bypasses the leaser and queue entirely. The router holds the key so
 // callers on the LAN never need it.
-function createJev({ url, apiKey, timeoutMs = 30000, fetchImpl = fetch }) {
+function createJev({ url, apiKey, model = "jev-latest", timeoutMs = 30000, fetchImpl = fetch }) {
   const stats = { configured: Boolean(apiKey), calls: 0, errors: 0, last_error: null };
 
-  async function evaluate(body) {
+  async function evaluate(body, { timeoutMs: callTimeoutMs = timeoutMs } = {}) {
     if (!apiKey) return { status: 503, json: { error: "jev_not_configured", hint: "set JEV_API_KEY" } };
     stats.calls++;
     try {
@@ -15,7 +15,7 @@ function createJev({ url, apiKey, timeoutMs = 30000, fetchImpl = fetch }) {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(callTimeoutMs),
       });
       const text = await r.text();
       if (!r.ok) {
@@ -32,7 +32,7 @@ function createJev({ url, apiKey, timeoutMs = 30000, fetchImpl = fetch }) {
     }
   }
 
-  return { evaluate, stats };
+  return { evaluate, stats, model };
 }
 
 module.exports = { createJev };

@@ -18,6 +18,9 @@
 - [x] Jev passthrough (2026-09-29): `POST /v1/evaluate` forwards to TypeSafe's
   Jev (`api.typesafe.ai/v1/systemone`) with the router-held key; first consumer is watcher's
   docker_health tier 0. Inert until `LLM_ROUTER_JEV_API_KEY` is set.
+- [x] `"model": "auto"` (2026-09-30): Jev picks small (`qwen3.5:9b`) vs big
+  (`qwen3.6:35b-a3b`) per request, default big on any doubt. No client uses it
+  yet — point Hermes/rllm at `auto` to try it.
 
 ## Next
 
