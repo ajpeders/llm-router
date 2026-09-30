@@ -30,7 +30,7 @@ const post = (url, body) => fetch(url, { method: "POST", headers: { "content-typ
 
 test("/v1/evaluate forwards to Jev with the router's key, bypassing the pool", async () => {
   const s = await setup({ apiKey: "k" });
-  const req = { model: "typesafe-ai/jev", state: "x", questions: { ok: { type: "boolean", instructions: "?" } } };
+  const req = { model: "jev-latest", state: "x", questions: { ok: { type: "boolean", instructions: "?" } } };
   const r = await post(`${s.base}/v1/evaluate`, req);
   assert.strictEqual(r.status, 200);
   assert.strictEqual((await r.json()).answers.ok.probability, 0.9);
@@ -42,7 +42,7 @@ test("/v1/evaluate forwards to Jev with the router's key, bypassing the pool", a
 
 test("/v1/evaluate without a key is 503 and never calls out", async () => {
   const s = await setup({ apiKey: "" });
-  const r = await post(`${s.base}/v1/evaluate`, { model: "typesafe-ai/jev" });
+  const r = await post(`${s.base}/v1/evaluate`, { model: "jev-latest" });
   assert.strictEqual(r.status, 503);
   assert.strictEqual((await r.json()).error, "jev_not_configured");
   assert.strictEqual(s.seen(), null);

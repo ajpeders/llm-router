@@ -15,8 +15,8 @@
 - [x] Context-aware routing (2026-09-27): per-backend `n_ctx` discovery,
   requests skip backends too small for them; slot/ctx cache now refreshes
   when a model's llama-swap cmd changes instead of never.
-- [x] Jev passthrough (2026-09-29): `POST /v1/evaluate` forwards to Vercel AI
-  Gateway's Jev with the router-held key; first consumer is watcher's
+- [x] Jev passthrough (2026-09-29): `POST /v1/evaluate` forwards to TypeSafe's
+  Jev (`api.typesafe.ai/v1/systemone`) with the router-held key; first consumer is watcher's
   docker_health tier 0. Inert until `LLM_ROUTER_JEV_API_KEY` is set.
 
 ## Next

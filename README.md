@@ -43,8 +43,8 @@ node router.js
 | `DONE_RETENTION_MS` | `604800000` | How long a `done`/`dead` job row is kept before purge |
 | `NTFY_URL` | *(unset)* | ntfy topic URL for dead-job alerts |
 | `NTFY_TOKEN` | *(unset)* | ntfy auth token |
-| `JEV_API_KEY` | *(unset)* | Vercel AI Gateway key for the Jev passthrough; unset → `/v1/evaluate` returns 503 |
-| `JEV_URL` | `https://ai-gateway.vercel.sh/v1/evaluate` | Jev evaluate endpoint |
+| `JEV_API_KEY` | *(unset)* | TypeSafe API key for the Jev passthrough; unset → `/v1/evaluate` returns 503 |
+| `JEV_URL` | `https://api.typesafe.ai/v1/systemone` | Jev evaluate endpoint |
 
 ### Docker
 
@@ -125,7 +125,7 @@ curl http://localhost:8080/jobs/<id>
 # typed decision via Jev (cloud; the router adds the key, no pool/queue involved)
 curl http://localhost:8080/v1/evaluate \
   -H 'content-type: application/json' \
-  -d '{"model":"typesafe-ai/jev","state":"disk 97% full","questions":{"urgent":{"type":"boolean","instructions":"Needs action today?"}}}'
+  -d '{"model":"jev-latest","state":"disk 97% full","questions":{"urgent":{"type":"boolean","instructions":"Needs action today?"}}}'
 
 # pool + queue status (includes jev: configured/calls/errors/last_error)
 curl http://localhost:8080/status

@@ -21,7 +21,7 @@ services:
       - UNSERVABLE_GRACE_MS=${LLM_ROUTER_UNSERVABLE_GRACE_MS:-600000}
       - NTFY_URL=${LLM_ROUTER_NTFY_URL:-}
       - NTFY_TOKEN=${LLM_ROUTER_NTFY_TOKEN:-}
-      - JEV_URL=${LLM_ROUTER_JEV_URL:-https://ai-gateway.vercel.sh/v1/evaluate}
+      - JEV_URL=${LLM_ROUTER_JEV_URL:-https://api.typesafe.ai/v1/systemone}
       - JEV_API_KEY=${LLM_ROUTER_JEV_API_KEY:-}
     volumes:
       - ../../state/llm-router:/data

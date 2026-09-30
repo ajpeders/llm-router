@@ -55,7 +55,7 @@ function loadConfig(env = process.env) {
     ntfyUrl: env.NTFY_URL || "",
     ntfyToken: env.NTFY_TOKEN || "",
     // Jev (TypeSafe decision model) passthrough at /v1/evaluate; off without a key.
-    jevUrl: env.JEV_URL || "https://ai-gateway.vercel.sh/v1/evaluate",
+    jevUrl: env.JEV_URL || "https://api.typesafe.ai/v1/systemone",
     jevApiKey: env.JEV_API_KEY || "",
     jevTimeoutMs: int(env, "JEV_TIMEOUT_MS", 30000),
   });
