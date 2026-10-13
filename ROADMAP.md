@@ -24,20 +24,31 @@
 
 ## Next
 
-- [ ] **Mac llama-swap backend.** `mac` is already in `BACKENDS_JSON` but has
-  no llama-swap set up yet — bring it up so the router has a real second
-  backend, not just luna.
-- [ ] **Raise luna's `qwen3-coder:30b` to `--parallel 2`.** Currently 1 slot,
-  so two concurrent interactive requests serialize (batch no longer needs a
-  spare slot — it only runs while interactive is quiet).
-- [ ] **Pilot clients**: point watcher, jobsearch, digest, and Hermes at the
-  router's `/v1` and `/jobs` instead of hitting a backend directly.
-- [ ] **Migrate the remaining Ollama-API consumers** off `/api/generate` /
-  `/api/chat` onto `/v1/chat/completions` — the router no longer proxies
-  Ollama-native routes.
-- [ ] **Traefik repoint of `llm.thelunadog.com`** to this router — blocked on
-  lunabot, which still calls `/api/*` (`apps/discordbot/services/llm.py`) and
-  needs to move to `/v1` first.
+- [ ] **LR-01 — Set up llama-swap on the Mac backend** (ready, 3 pts)
+  - **Why:** `mac` is already in `BACKENDS_JSON` but has no llama-swap set up yet — the router needs a real second backend, not just luna.
+  - **Start here:** `config.yaml` (BACKENDS_JSON), `mac` host, llama-swap install docs.
+  - **Do:** Install and configure llama-swap on the Mac host, add its `/v1` endpoint to BACKENDS_JSON, verify the router can route to it.
+  - **Done when:** The router lists `mac` as an available backend and can route a test request to it.
+- [ ] **LR-02 — Raise luna's `qwen3-coder:30b` to `--parallel 2`** (ready, 2 pts)
+  - **Why:** Currently 1 slot, so two concurrent interactive requests serialize.
+  - **Start here:** `config.yaml` (BACKENDS_JSON for luna), llama-swap launch flags.
+  - **Do:** Add `--parallel 2` to luna's `qwen3-coder:30b` launch config.
+  - **Done when:** Two concurrent interactive requests on luna run in parallel without serializing.
+- [ ] **LR-03 — Pilot clients through the router** (ready, 3 pts)
+  - **Why:** The router is live but no clients point at it yet — they still hit backends directly.
+  - **Start here:** watcher, jobsearch, digest, and Hermes configs (where each points at an Ollama backend).
+  - **Do:** Point watcher, jobsearch, digest, and Hermes at the router's `/v1` and `/jobs` endpoints instead of hitting a backend directly.
+  - **Done when:** All four clients route through the router and produce identical results to direct-backend calls.
+- [ ] **LR-04 — Migrate remaining Ollama-API consumers to `/v1/chat/completions`** (ready, 3 pts)
+  - **Why:** The router no longer proxies Ollama-native routes (`/api/generate` / `/api/chat`).
+  - **Start here:** All services still calling `/api/*` on Ollama directly.
+  - **Do:** Update each consumer to use `/v1/chat/completions` via the router instead of Ollama-native routes.
+  - **Done when:** No service in the homelab calls `/api/generate` or `/api/chat` on Ollama directly.
+- [ ] **LR-05 — Repoint `llm.thelunadog.com` to the router via Traefik** (blocked: human — needs lunabot migration first)
+  - **Why:** `llm.thelunadog.com` still points at luna; the router should serve it, but lunabot (`apps/discordbot/services/llm.py`) still calls `/api/*` and must move to `/v1` first.
+  - **Start here:** `apps/discordbot/services/llm.py`, Traefik middleware for `llm.thelunadog.com`.
+  - **Do:** After lunabot is migrated (LR-04), update Traefik to route `llm.thelunadog.com` to the router.
+  - **Done when:** `llm.thelunadog.com` resolves to the router and lunabot calls work through it.
 
 ## Older backlog
 
