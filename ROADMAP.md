@@ -29,7 +29,7 @@
   - **Start here:** `config.yaml` (BACKENDS_JSON), `mac` host, llama-swap install docs.
   - **Do:** Install and configure llama-swap on the Mac host, add its `/v1` endpoint to BACKENDS_JSON, verify the router can route to it.
   - **Done when:** The router lists `mac` as an available backend and can route a test request to it.
-- [ ] **LR-02 — Raise luna's `qwen3-coder:30b` to `--parallel 2`** (ready, 2 pts)
+- [x] **LR-02 — Raise luna's `qwen3-coder:30b` to `--parallel 2`** (obsolete; replaced by qwen3.6:35b-a3b which already has --parallel 2)
   - **Why:** Currently 1 slot, so two concurrent interactive requests serialize.
   - **Start here:** `config.yaml` (BACKENDS_JSON for luna), llama-swap launch flags.
   - **Do:** Add `--parallel 2` to luna's `qwen3-coder:30b` launch config.
