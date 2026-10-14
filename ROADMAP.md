@@ -24,7 +24,7 @@
 
 ## Next
 
-- [ ] **LR-01 — Set up llama-swap on the Mac backend** (ready, 3 pts)
+- [ ] **LR-01 — Set up llama-swap on the Mac backend** (human: needs the Mac host, 3 pts)
   - **Why:** `mac` is already in `BACKENDS_JSON` but has no llama-swap set up yet — the router needs a real second backend, not just luna.
   - **Start here:** `config.yaml` (BACKENDS_JSON), `mac` host, llama-swap install docs.
   - **Do:** Install and configure llama-swap on the Mac host, add its `/v1` endpoint to BACKENDS_JSON, verify the router can route to it.
