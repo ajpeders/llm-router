@@ -1,12 +1,54 @@
 # llm-router
 
-Node.js pool router in front of one or more OpenAI-API-compatible LLM
-backends (llama-swap, Ollama). It load-balances and fails over between
-backends per model, and adds a persistent batch job queue (`/jobs`) for
-non-interactive work that shouldn't compete with live chat traffic.
+**One OpenAI-compatible endpoint for all the machines running your local
+LLMs — with a job queue so background work never gets in the way of you.**
 
-Includes `rllm` — a minimal CLI for one-shot prompts, chat, and code
-assistance.
+## What it is
+
+If you run local models on more than one box (a gaming PC, a Mac, a home
+server) with [llama-swap](https://github.com/mostlygeek/llama-swap) or
+[Ollama](https://ollama.com), every client ends up hard-coding one machine's
+address, and automation (agents, cron jobs, nightly summarizers) fights your
+own chats for the same GPU. llm-router sits in front of those backends and
+gives everything a single `/v1` endpoint:
+
+- **Pools your backends.** It polls each one for its models, loaded model,
+  free slots and context size, then sends each request to a backend that has
+  the model, has a free slot, and has a large enough context for the request.
+  If a backend goes down, requests go to the others.
+- **Interactive always wins.** Live `/v1/*` requests (your chat, your coding
+  assistant) are streamed straight through and get first claim on every slot.
+- **Batch queue for everything else.** `POST /jobs` puts work in a durable
+  SQLite queue. The router runs it one model at a time (so a big model loads
+  once, not once per job), and only while nobody is chatting. A live request
+  stops any running batch jobs, puts them back in the queue, and gets the slot
+  right away.
+- **Zero dependencies.** Plain Node.js 24 (`node:sqlite`, `node:http`), no
+  `npm install`, configured entirely through environment variables.
+
+It also includes `rllm`, a small CLI for one-shot prompts, chat, and a code
+assistant with file context, all served through the router.
+
+## Quick start
+
+You need Node.js 24+ (or Docker) and at least one llama-swap or Ollama
+backend reachable over HTTP.
+
+```bash
+git clone https://github.com/ajpeders/llm-router.git
+cd llm-router
+
+# one or more backends: name -> base URL (Ollama's default port is 11434)
+BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434","mac":"http://192.0.2.20:11434"}' \
+DB_PATH=./jobs.db \
+node router.js
+
+curl http://localhost:8080/v1/models      # merged model list
+```
+
+Then point any OpenAI-compatible client at `http://<router-host>:8080/v1`.
+Use the **same model IDs** on every backend that serves a given model, so the
+router can treat them as the same model.
 
 ---
 
@@ -15,7 +57,7 @@ assistance.
 ### Setup
 
 ```bash
-node router.js
+BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434"}' node router.js
 ```
 
 **Environment variables:**
@@ -23,7 +65,7 @@ node router.js
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `8080` | Listen port |
-| `BACKENDS_JSON` | *(required)* | Backend name → base URL, e.g. `{"luna":"http://100.84.247.20:11434","mac":"http://192.168.0.47:11434"}`. Same model IDs must exist on every backend that serves them; their context sizes may differ (requests are routed by size). |
+| `BACKENDS_JSON` | *(required)* | Backend name → base URL, e.g. `{"gpu1":"http://192.0.2.10:11434","mac":"http://192.0.2.20:11434"}`. Same model IDs must exist on every backend that serves them; their context sizes may differ (requests are routed by size). |
 | `DEFAULT_SLOTS` | `2` | Slot count assumed for a model until its backend reports `/upstream/<model>/slots` (llama-swap only) |
 | `POLL_MS` | `10000` | Backend poll interval |
 | `POLL_TIMEOUT_MS` | `4000` | Per-poll timeout |
@@ -35,7 +77,7 @@ node router.js
 | `BATCH_HOLDOFF_MS` | `600000` | Batch is paused while any interactive `/v1` request is in flight and until this long after the last one |
 | `BACKGROUND_SOURCES` | `kanban,cron` | `x-llm-router-source` header values whose `/v1` traffic is background work — treated like `x-llm-router-batch: 1` |
 | `BACKGROUND_HOLDOFF_MS` | `300000` | Background `/v1` requests are parked while any interactive request is in flight and until this long after the last one |
-| `BACKGROUND_PARK_MAX_MS` | `600000` | Longest a background request stays parked before it goes anyway (lower-priority lane). Keep it under the client's stall limit (Hermes: 900s for a local stream) |
+| `BACKGROUND_PARK_MAX_MS` | `600000` | Longest a background request stays parked before it goes anyway (lower-priority lane). Keep it under the client's own stall/timeout limit |
 | `BATCH_TIMEOUT_MS` | `1800000` | Total cap for a batch job's run (non-streaming, so this is the real ceiling) |
 | `WAIT_TIMEOUT_MS` | `600000` | How long an interactive request waits for a free slot before failing |
 | `DB_PATH` | `/data/jobs.db` | SQLite path for the job queue |
@@ -54,11 +96,31 @@ node router.js
 ### Docker
 
 ```bash
-docker compose up -d llm-router
+docker build -t llm-router .
+docker run -d --name llm-router --restart unless-stopped \
+  -p 8080:8080 \
+  -e BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434"}' \
+  -v llm-router-data:/data \
+  llm-router
 ```
 
-Config lives in `homelab/apps/llm-router/.env` (see `.env.example`); job
-queue state persists in the mounted `state/llm-router/jobs.db`.
+The job queue lives in `/data/jobs.db`, so keep `/data` on a volume.
+
+The bundled `docker-compose.yml` is the author's own deployment. It reads
+`LLM_ROUTER_`-prefixed vars from `.env` (see `.env.example`), sits behind
+Traefik (external `web` network, `letsencrypt` resolver, a `local-only@file`
+middleware), and binds a host-specific IP. Change those to fit your setup
+before running `docker compose up -d llm-router`, or just use `docker run` as
+shown above.
+
+The router has **no authentication**. Keep it on a trusted network or put it
+behind a reverse proxy that controls who can reach it.
+
+### Tests
+
+```bash
+node --test 'test/*.test.js'
+```
 
 ### Architecture in one paragraph
 
@@ -75,8 +137,8 @@ duration. Batch traffic goes through `/jobs`, is persisted to SQLite
 job.
 
 **Context-aware routing.** The same model can run with different
-`--ctx-size` on different backends (luna's `qwen3.6:35b-a3b` is 98k, the mac's
-is smaller). Discovery reads each loaded model's per-slot `n_ctx` from
+`--ctx-size` on different backends (e.g. 98k on a big GPU box, 16k on a
+laptop). Discovery reads each loaded model's per-slot `n_ctx` from
 llama-server's `/slots` and re-reads it whenever llama-swap reports a changed
 launch command. A request (interactive or batch) whose estimated size — JSON
 characters ÷ 3, deliberately high — exceeds a backend's context skips that
@@ -95,15 +157,14 @@ elapsed since the *last* interactive request. The trade-off is that the
 aborted jobs' partial generation is thrown away and redone later. `/status`
 reports `batch_paused`.
 
-Automation that submits `/jobs` (e.g. Hermes) never pauses the queue. If it
-also calls `/v1/*` directly for work that isn't urgent, tag those calls
-`x-llm-router-batch: 1` — or send `x-llm-router-source: <name>` with a name
-listed in `BACKGROUND_SOURCES` — so they don't count as interactive either.
-Hermes does the latter: its config sends
-`x-llm-router-source: ${HERMES_SESSION_SOURCE}`, which is `kanban` inside a
-task-board worker and an unexpanded placeholder in a chat, so its autonomous
-workers are background and your chats with it are interactive. Tagged `/v1`
-calls still use the interactive lane for slots; they just don't pause batch.
+Automation that submits `/jobs` (an agent, a cron job) never pauses the
+queue. If it also calls `/v1/*` directly for work that isn't urgent, tag those
+calls `x-llm-router-batch: 1`, or send `x-llm-router-source: <name>` with a
+name listed in `BACKGROUND_SOURCES`, so they don't count as interactive
+either. An agent framework can use the source header to separate its
+autonomous workers (background) from a person chatting with it (interactive).
+Tagged `/v1` calls still use the interactive lane for slots; they just don't
+pause batch.
 
 ### API
 
@@ -162,7 +223,7 @@ missing for `UNSERVABLE_GRACE_MS` — otherwise it would wait forever.
 
 ```json
 {
-  "backends": [{"name": "luna", "up": true, "down_since": null, "models": [...], "loaded": [...], "slots": {...}, "inflight": {...}}],
+  "backends": [{"name": "gpu1", "up": true, "down_since": null, "models": [...], "loaded": [...], "slots": {...}, "inflight": {...}}],
   "queue": {"counts": {"pending": 0, "running": 0, "done": 1, "dead": 0}, "by_model": [...], "oldest_pending_age_s": null},
   "draining": null
 }

@@ -6,10 +6,12 @@ reference and API examples, ARCHITECTURE.md for how the pool and queue work.
 ## Run the router locally
 
 ```bash
-BACKENDS_JSON='{"luna":"http://100.84.247.20:11434"}' node router.js
+BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434"}' DB_PATH=./jobs.db node router.js
 ```
 
-`BACKENDS_JSON` is required — there's no built-in default. Check it came up:
+`BACKENDS_JSON` is required — there's no built-in default. `DB_PATH` defaults
+to `/data/jobs.db` (the container path), so point it somewhere writable when
+running outside Docker. Check it came up:
 
 ```bash
 curl http://localhost:8080/health
@@ -21,35 +23,49 @@ Set `BACKENDS_JSON` to the full map of backend name → base URL, and restart
 the router (it re-reads env at startup only):
 
 ```bash
-BACKENDS_JSON='{"luna":"http://100.84.247.20:11434","mac":"http://192.168.0.47:11434"}' \
-node router.js
+BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434","mac":"http://192.0.2.20:11434"}' \
+DB_PATH=./jobs.db node router.js
 ```
 
 Every backend in `BACKENDS_JSON` is polled and used — there's no separate
 priority list; `pick.js` chooses among up backends that report the model and
 have a free slot.
 
-## Deploy with Docker Compose
+## Deploy with Docker
 
-1. Copy `.env.example` to `.env` and fill in your domain and backends:
+1. Build and run, with the job queue on a named volume:
    ```bash
-   cp .env.example .env
+   docker build -t llm-router .
+   docker run -d --name llm-router --restart unless-stopped \
+     -p 8080:8080 \
+     -e BACKENDS_JSON='{"gpu1":"http://192.0.2.10:11434"}' \
+     -v llm-router-data:/data \
+     llm-router
    ```
-2. Start it:
+   Add any other env var from the README table with more `-e` flags.
+2. Confirm it's serving:
    ```bash
-   docker compose up -d --no-deps --build llm-router
-   ```
-   `--dry-run` first is worth doing on a shared compose file — confirm it
-   only touches `llm-router`.
-3. Confirm it's serving:
-   ```bash
-   curl https://<LLM_ROUTER_DOMAIN>/health
+   curl http://localhost:8080/health
    ```
 
 Only `router.js` + `src/` run in the container — `rllm` and `cli.js` are for
 use on a client machine, not something you deploy. Job queue state
-(`jobs.db`) persists in the bind-mounted `state/llm-router/` — it survives a
-container recreate.
+(`jobs.db`) lives in `/data` and survives a container recreate as long as
+that's a volume.
+
+### Using the bundled docker-compose.yml
+
+`docker-compose.yml` is a Traefik-fronted deployment (external `web` network,
+`letsencrypt` cert resolver, `local-only@file` middleware, a host-specific
+port bind and a `../../state/llm-router` bind mount). To reuse it, first edit
+the `ports`, `volumes`, `labels` and `networks` to match your host, then:
+
+1. `cp .env.example .env` and fill in `LLM_ROUTER_DOMAIN` and
+   `LLM_ROUTER_BACKENDS_JSON` (compose maps the `LLM_ROUTER_*` vars onto the
+   router's own names).
+2. `docker compose up -d --no-deps --build llm-router` (`--dry-run` first on
+   a shared compose file).
+3. `curl https://<LLM_ROUTER_DOMAIN>/health`
 
 ## Install and use `rllm`
 
@@ -114,7 +130,7 @@ Add `"priority": 1` to jump ahead of same-model jobs at the default priority,
 `pending`/`running`, or `"callback": "http://..."` to have the finished job
 POSTed back instead of polling.
 
-## Let an agent (e.g. Hermes) queue batch work
+## Let an agent queue batch work
 
 Have it `POST /jobs` as above — submitting never waits on or disturbs the
 interactive lane. Jobs run when their model is servable and nobody has made
@@ -129,12 +145,11 @@ curl -s http://localhost:8080/status | grep -o '"batch_paused":[a-z]*'
 If the agent also calls `/v1/*` directly for background work, send
 `x-llm-router-batch: 1` (or `x-llm-router-source: <a BACKGROUND_SOURCES
 name>`) on those calls, or they will pause the queue like your own requests
-do. Hermes is set up this way in `~/.hermes/config.yaml`:
+do. For example, an agent that can set per-request headers might send:
 
 ```yaml
-model:
-  extra_headers:
-    x-llm-router-source: ${HERMES_SESSION_SOURCE}   # "kanban" in task-board workers
+extra_headers:
+  x-llm-router-source: kanban   # listed in BACKGROUND_SOURCES (default: kanban,cron)
 ```
 
 ## Diagnose a backend that isn't receiving traffic

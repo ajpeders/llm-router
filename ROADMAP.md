@@ -57,3 +57,9 @@
   (private hostnames, LAN addresses, personal paths and defaults) with
   env-driven configuration plus examples, and keep the public GitHub mirror
   directly runnable.
+  - Done (2026-10-15): docs describe the project and a generic setup
+    (`node router.js` or `docker run`, documentation IPs, no homelab names);
+    `BACKENDS_JSON` is required with no LAN default.
+  - Left: `docker-compose.yml` is still the author's Traefik deployment
+    (Tailscale IP bind, `web` network, `local-only` middleware); no LICENSE
+    file yet, so the public mirror isn't formally reusable.

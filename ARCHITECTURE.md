@@ -125,7 +125,8 @@ Two CLIs ship alongside it:
 - **Route by context size, pessimistically.** `estimateTokens` (JSON chars ÷ 3,
   tools included) over-estimates on purpose: too high just prefers the
   bigger-context backend; too low sends the request somewhere that returns
-  HTTP 400 (this happened: Hermes's 25k-token turns landed on a 16k mac). An
+  HTTP 400 (this happened: an agent's 25k-token turns landed on a 16k-context
+  backend). An
   unknown context is assumed to fit; if nothing is known to fit, the largest
   is tried and the backend has the final word.
 - **Zero npm dependencies.** Only Node core modules (`node:sqlite`,
@@ -167,7 +168,7 @@ Two CLIs ship alongside it:
   (typed choice/score/boolean answers with probabilities, ~100ms), so
   `/v1/evaluate` skips the pool, leaser and queue and just forwards with the
   key. Matched before the `/v1/*` proxy, which would otherwise treat it as a
-  model request. Keeping the key here means LAN callers (watcher) never hold it.
+  model request. Keeping the key here means LAN callers never hold it.
 - **`"model": "auto"` is Jev-chosen, never Jev-dependent.** Before leasing, the
   router asks Jev to pick a tier (choice over each tier's `when` text) from the
   last user message only, capped at 4k chars — that text is what leaves the
@@ -183,14 +184,13 @@ Two CLIs ship alongside it:
 
 - The Docker image contains `router.js` + `src/`; `rllm` and `cli.js` are
   meant to be run/installed on a client machine, not inside the container.
-- `docker-compose.yml` exposes the service through Traefik with TLS and a
-  `local-only@file` middleware (LAN-only access) — matching the router's
-  role as an internal homelab service — and mounts `../../state/llm-router`
-  to `/data` for `jobs.db`.
+- `docker-compose.yml` is the author's deployment: it exposes the service
+  through Traefik with TLS and a `local-only@file` middleware (LAN-only
+  access) and mounts `../../state/llm-router` to `/data` for `jobs.db`. A plain
+  `docker run` with a volume on `/data` works too (see HOWTO).
+- There is no authentication. The router assumes a trusted network or a
+  reverse proxy in front that limits access.
 - All runtime configuration is environment-variable driven (see README) —
   there is no config file.
-- No consumer is pointed at it yet. The Traefik repoint of
-  `llm.thelunadog.com` to this router is blocked on lunabot, which still
-  calls Ollama-native `/api/*` endpoints (`apps/discordbot/services/llm.py`)
-  that this router no longer proxies. Every current LLM consumer still talks
-  to luna directly (see ROADMAP).
+- Clients that still call Ollama-native `/api/*` endpoints must move to
+  `/v1/*` first, since the router doesn't proxy those (see ROADMAP).
