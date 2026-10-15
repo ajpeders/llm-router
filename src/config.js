@@ -53,6 +53,14 @@ function loadConfig(env = process.env) {
     // own task runner, cron), treated like x-llm-router-batch: 1 — it neither
     // pauses nor preempts batch. Everything else is a person, i.e. interactive.
     backgroundSources: (env.BACKGROUND_SOURCES ?? "kanban,cron").split(",").map((s) => s.trim()).filter(Boolean),
+    // Background /v1 requests are parked (held before taking a slot) while any
+    // interactive request is in flight and until this long after the last one, so a
+    // chat never shares the GPU with — or waits on a model swap for — a coder.
+    backgroundHoldoffMs: int(env, "BACKGROUND_HOLDOFF_MS", 5 * 60000),
+    // Longest a background request stays parked before it goes anyway (as the lower-
+    // priority lane). Keep it under the client's own stall limit — Hermes drops a
+    // local stream that sends nothing for 900s.
+    backgroundParkMaxMs: int(env, "BACKGROUND_PARK_MAX_MS", 10 * 60000),
     waitTimeoutMs: int(env, "WAIT_TIMEOUT_MS", 600000),
     dbPath: env.DB_PATH || "/data/jobs.db",
     oldestOverrideMs: int(env, "OLDEST_OVERRIDE_MS", 30 * 60000),

@@ -143,6 +143,16 @@ Two CLIs ship alongside it:
   batch only ever runs while interactive is quiet, it may use a model's full
   slot count (`batchReserve` still holds one slot back if batch is ever asked
   for while interactive is active).
+- **Background `/v1` traffic yields to people too.** A request from a
+  `BACKGROUND_SOURCES` client (an agent's kanban worker, cron) is parked before it
+  takes a slot while interactive traffic is in flight or arrived within
+  `BACKGROUND_HOLDOFF_MS` (up to `BACKGROUND_PARK_MAX_MS`), then acquires on the
+  batch lane. An interactive request that can't get a slot right now — the slots
+  are taken, or its model needs a llama-swap swap, which `pickBackend` only allows
+  on an idle backend — drops every in-flight background request on the backends
+  serving its model; the client's retry parks. Without this, two coders alternating
+  on one model kept the backend busy and a chat on another model never loaded
+  (2026-10-15).
 - **Batch drains one model at a time.** Loading a model onto a backend
   (especially via llama-swap) is expensive; grouping by model amortizes that
   cost across every pending job for it instead of paying it per job.

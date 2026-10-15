@@ -34,6 +34,8 @@ node router.js
 | `IDLE_WINDOW_MS` | `120000` | Quiet window with no real requests before `/idle` reports idle |
 | `BATCH_HOLDOFF_MS` | `600000` | Batch is paused while any interactive `/v1` request is in flight and until this long after the last one |
 | `BACKGROUND_SOURCES` | `kanban,cron` | `x-llm-router-source` header values whose `/v1` traffic is background work — treated like `x-llm-router-batch: 1` |
+| `BACKGROUND_HOLDOFF_MS` | `300000` | Background `/v1` requests are parked while any interactive request is in flight and until this long after the last one |
+| `BACKGROUND_PARK_MAX_MS` | `600000` | Longest a background request stays parked before it goes anyway (lower-priority lane). Keep it under the client's stall limit (Hermes: 900s for a local stream) |
 | `BATCH_TIMEOUT_MS` | `1800000` | Total cap for a batch job's run (non-streaming, so this is the real ceiling) |
 | `WAIT_TIMEOUT_MS` | `600000` | How long an interactive request waits for a free slot before failing |
 | `DB_PATH` | `/data/jobs.db` | SQLite path for the job queue |

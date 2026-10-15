@@ -6,6 +6,7 @@ const { createServer } = require("../src/server");
 const { Pool } = require("../src/pool");
 const { Leaser } = require("../src/lease");
 const { Queue } = require("../src/queue");
+const { createIdleTracker: makeIdle } = require("../src/idle");
 
 async function setup() {
   const backend = http.createServer((req, res) => {
@@ -360,5 +361,83 @@ test("a request too big for one backend's context is routed to the one that can 
     assert.deepStrictEqual(await (await post(`${base}/v1/chat/completions`, { model: "m", messages: [{ role: "user", content: long }] })).json(), { tag: "big" });
   } finally {
     server.close(); big.close(); small.close();
+  }
+});
+
+// Background (kanban/cron) /v1 traffic yields to people: parked while a chat is active,
+// and cut off when it blocks one.
+async function bgSetup(handler, models, extraCfg = {}) {
+  const backend = http.createServer(handler);
+  await new Promise((r) => backend.listen(0, "127.0.0.1", r));
+  const cfg = { backends: { luna: `http://127.0.0.1:${backend.address().port}` }, waitTimeoutMs: 2000, firstByteTimeoutMs: 2000,
+    nonStreamTimeoutMs: 2000, idleTimeoutMs: 2000, idleWindowMs: 50, backgroundSources: ["kanban"], parkPollMs: 10, ...extraCfg };
+  const pool = new Pool(["luna"], 2);
+  pool.applyPoll("luna", models);
+  const idleTracker = makeIdle(50);
+  const server = createServer({ cfg, pool, leaser: new Leaser(pool), queue: new Queue(":memory:"), drainer: { current: null }, idleTracker });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = (model, source) => fetch(`${base}/v1/chat/completions`, { method: "POST",
+    headers: { "content-type": "application/json", ...(source ? { "x-llm-router-source": source } : {}) }, body: JSON.stringify({ model }) });
+  return { idleTracker, call, close: () => { server.close(); backend.closeAllConnections(); backend.close(); } };
+}
+
+test("a background request is parked while a chat is active and runs after the holdoff", async () => {
+  let hits = 0;
+  const s = await bgSetup((req, res) => { hits++; req.resume(); req.on("end", () => { res.writeHead(200); res.end("{}"); }); },
+    { models: ["m"], loaded: ["m"], slots: { m: 2 } }, { backgroundHoldoffMs: 150, backgroundParkMaxMs: 5000 });
+  try {
+    s.idleTracker.begin(); // a chat in flight
+    const t0 = Date.now();
+    const bg = s.call("m", "kanban");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(hits, 0, "parked while the chat is in flight");
+    s.idleTracker.end();
+    s.idleTracker.markActivity(Date.now());
+    assert.strictEqual((await bg).status, 200);
+    assert.strictEqual(hits, 1);
+    assert.ok(Date.now() - t0 >= 250, "waited out the holdoff after the chat ended");
+  } finally {
+    s.close();
+  }
+});
+
+test("a parked background request goes anyway after backgroundParkMaxMs", async () => {
+  const s = await bgSetup((req, res) => { req.resume(); req.on("end", () => { res.writeHead(200); res.end("{}"); }); },
+    { models: ["m"], loaded: ["m"], slots: { m: 2 } }, { backgroundHoldoffMs: 60000, backgroundParkMaxMs: 100 });
+  try {
+    s.idleTracker.begin();
+    assert.strictEqual((await s.call("m", "kanban")).status, 200);
+  } finally {
+    s.idleTracker.end();
+    s.close();
+  }
+});
+
+test("a chat blocked by background work preempts it; one with a free slot does not", async () => {
+  // "code" hangs until the client drops; "chat" answers. luna has "code" loaded, so
+  // "chat" needs a swap, which only happens on an idle backend.
+  const open = [];
+  const s = await bgSetup((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      if (JSON.parse(b).model === "code") { open.push(res); return; }
+      res.writeHead(200); res.end('{"ok":true}');
+    });
+  }, { models: ["code", "chat"], loaded: ["code"], slots: { code: 2 } }, { backgroundHoldoffMs: 0, backgroundParkMaxMs: 0 });
+  try {
+    const bg1 = s.call("code", "kanban").then((r) => r.text()).then(() => "done", () => "dropped");
+    while (open.length < 1) await new Promise((r) => setTimeout(r, 5));
+    // Same model with a free slot: shares, nothing preempted.
+    const shareRes = s.call("code");
+    while (open.length < 2) await new Promise((r) => setTimeout(r, 5));
+    open[1].writeHead(200); open[1].end("{}");
+    assert.strictEqual((await shareRes).status, 200);
+    // A different model: blocked by the in-flight coder, which is cut off.
+    const chat = await s.call("chat");
+    assert.strictEqual(chat.status, 200);
+    assert.deepStrictEqual(await chat.json(), { ok: true });
+    assert.strictEqual(await bg1, "dropped");
+  } finally {
+    s.close();
   }
 });

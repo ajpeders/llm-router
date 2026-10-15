@@ -20,6 +20,8 @@ test("defaults match the spec", () => {
   assert.deepStrictEqual(c.retryDelaysMs, [30000, 120000, 600000]);
   assert.strictEqual(c.batchHoldoffMs, 10 * 60000);
   assert.deepStrictEqual(c.backgroundSources, ["kanban", "cron"]);
+  assert.strictEqual(c.backgroundHoldoffMs, 5 * 60000);
+  assert.strictEqual(c.backgroundParkMaxMs, 10 * 60000);
   assert.deepStrictEqual(loadConfig({ BACKENDS_JSON: B, BACKGROUND_SOURCES: " a, b ,," }).backgroundSources, ["a", "b"]);
   assert.deepStrictEqual(loadConfig({ BACKENDS_JSON: B, BACKGROUND_SOURCES: "" }).backgroundSources, []);
   assert.strictEqual(c.doneRetentionMs, 7 * 86400000);

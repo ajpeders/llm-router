@@ -1,7 +1,7 @@
 "use strict";
 const http = require("node:http");
 const { proxyStream } = require("./upstream");
-const { estimateTokens } = require("./pick");
+const { estimateTokens, pickBackend } = require("./pick");
 const { createIdleTracker } = require("./idle");
 const { createJev } = require("./jev");
 const { resolveAuto } = require("./auto");
@@ -32,6 +32,38 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
   // tracker so the drainer can see the same idle state.
   idleTracker ??= createIdleTracker(cfg.idleWindowMs ?? 120000);
   jev ??= createJev({ url: cfg.jevUrl, apiKey: cfg.jevApiKey, model: cfg.jevModel, timeoutMs: cfg.jevTimeoutMs });
+
+  // In-flight background /v1 requests ({backend, model, res}), so an interactive request
+  // they block can cut them off.
+  const background = new Set();
+  const gone = (res) => res.destroyed || !res.socket || res.socket.destroyed;
+
+  // Hold a background request until interactive traffic has been quiet for
+  // backgroundHoldoffMs (or it has waited backgroundParkMaxMs). False if the client left.
+  async function park(res) {
+    const start = now();
+    while (!idleTracker.idleFor(now(), cfg.backgroundHoldoffMs ?? 0) && now() - start < (cfg.backgroundParkMaxMs ?? 0)) {
+      if (gone(res)) return false;
+      await new Promise((r) => setTimeout(r, cfg.parkPollMs ?? 1000));
+    }
+    return !gone(res);
+  }
+
+  // An interactive request that can't get a slot right now is blocked by whatever runs
+  // on the backends serving its model: their slots, or (on llama-swap) a model swap that
+  // pickBackend only allows on an idle backend. Background work there is dropped — the
+  // client retries, and its retry parks. A free slot preempts nothing.
+  function preemptBackground(model, needCtx) {
+    const r = pickBackend(pool, model, "interactive", { needCtx });
+    if (!r.wait) return;
+    const serving = new Set([...pool.backends.values()].filter((b) => b.up && b.models.has(model)).map((b) => b.name));
+    for (const bg of background) {
+      if (!serving.has(bg.backend)) continue;
+      background.delete(bg);
+      bg.res.destroy();
+      console.log(`[llm-router] background ${bg.model} on ${bg.backend} preempted for interactive ${model}`);
+    }
+  }
 
   return http.createServer(async (req, res) => {
     try {
@@ -112,12 +144,16 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
         if (typeof model !== "string") return send(res, 400, { error: "missing_model" });
         const isBatch = req.headers["x-llm-router-batch"] === "1" ||
           (cfg.backgroundSources ?? []).includes(req.headers["x-llm-router-source"]);
+        const needCtx = estimateTokens(parsedBody);
         if (!isBatch) {
           idleTracker.begin();
           idleTracker.markActivity(now());
           // Interactive always wins: stop batch now rather than make this request wait
           // behind a job that can run for up to BATCH_TIMEOUT_MS.
           drainer.preempt?.();
+          preemptBackground(model, needCtx);
+        } else if (!(await park(res))) {
+          return;
         }
         try {
           // Non-streaming requests get no headers from llama-server until generation
@@ -128,7 +164,12 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
           const firstByteTimeoutMs = isStreaming ? cfg.firstByteTimeoutMs : cfg.nonStreamTimeoutMs;
           let backend;
           try {
-            backend = await leaser.acquire(model, "interactive", cfg.waitTimeoutMs, { needCtx: estimateTokens(parsedBody) });
+            // Background takes the batch lane: interactive waiters are served first, and
+            // while interactive is active (a park that timed out) one slot stays free.
+            backend = isBatch
+              ? await leaser.acquire(model, "batch", cfg.waitTimeoutMs,
+                { needCtx, interactiveIdle: idleTracker.idleFor(now(), cfg.idleWindowMs ?? 0) })
+              : await leaser.acquire(model, "interactive", cfg.waitTimeoutMs, { needCtx });
           } catch (err) {
             if (err.message === "no_backend") {
               // "No up backend serves it" is ambiguous between "this model doesn't
@@ -150,10 +191,13 @@ function createServer({ cfg, pool, leaser, queue, drainer, now = Date.now, idleT
             leaser.release(backend, model);
             return;
           }
+          const bg = isBatch ? { backend, model, res } : null;
+          if (bg) background.add(bg);
           try {
             if (autoHeader) res.setHeader("x-llm-router-auto", autoHeader);
             await proxyStream({ req, res, body, baseUrl: cfg.backends[backend], firstByteTimeoutMs, idleTimeoutMs: cfg.idleTimeoutMs });
           } finally {
+            if (bg) background.delete(bg);
             leaser.release(backend, model);
           }
           console.log(`[llm-router] ${req.method} ${path} model=${model} -> ${backend}`);
